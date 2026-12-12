@@ -34,7 +34,6 @@ COLLECTION_INITIAL_JOINT_POSITION = (
     2.5738494396209717,
     1.557735562324524,
 )
-COLLECTION_INITIAL_GRIPPER_POSITION = 1.0
 
 # Franka Emika Panda joint limits, in radians.
 FRANKA_JOINT_LIMIT_LOW = np.array([-2.8973, -1.7628, -2.8973, -3.0718, -2.8973, -0.0175, -2.8973])
@@ -92,13 +91,6 @@ def prevent_keyboard_interrupt():
             raise KeyboardInterrupt
 
 
-def _reset_to_collection_state(env):
-    """Use a blocking position move to the recorded Ethernet start, including the closed gripper."""
-    action = np.array([*COLLECTION_INITIAL_JOINT_POSITION, COLLECTION_INITIAL_GRIPPER_POSITION], dtype=np.float32)
-    env.update_robot(action, action_space="joint_position", gripper_action_space="position", blocking=True)
-    print("Reset to the Ethernet collection start with the gripper closed.")
-
-
 def main(args: Args):
     if args.open_loop_horizon < 1:
         raise ValueError(f"open_loop_horizon must be >= 1, got {args.open_loop_horizon}")
@@ -113,14 +105,16 @@ def main(args: Args):
 
     # This script is for policies served with LeRobotDROIDJointPositionDataConfig, whose websocket outputs are
     # [absolute_joint_position[7], gripper_position[1]] after OpenPI's output transforms.
-    # Avoid RobotEnv's automatic generic home/open-gripper reset, which differs from Ethernet collection.
+    # Set the Ethernet arm pose before the first reset. DROID reset opens the gripper (command 0.0).
+    # The demonstrations report an open gripper as observation 1.0, which would close it as a command.
     env = RobotEnv(action_space="joint_position", gripper_action_space="position", do_reset=False)
+    env.reset_joints = np.array(COLLECTION_INITIAL_JOINT_POSITION)
     print("Created the droid env with joint-position arm control and gripper-position control.")
-    _reset_to_collection_state(env)
 
     records: List[Dict[str, Union[str, float, int]]] = []
 
     while True:
+        env.reset()
         actions_from_chunk_completed = 0
         actions_in_current_chunk = 0
         pred_action_chunk = None
@@ -215,7 +209,6 @@ def main(args: Args):
 
         if input("Do one more eval? (enter y or n) ").strip().lower() != "y":
             break
-        _reset_to_collection_state(env)
 
     os.makedirs("results", exist_ok=True)
     timestamp = datetime.datetime.now().strftime("%I:%M%p_%B_%d_%Y")
